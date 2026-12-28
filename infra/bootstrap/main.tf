@@ -1,6 +1,5 @@
-# One-time setup the pipeline itself depends on: somewhere to keep OpenTofu
-# state, and a way for GitHub Actions to sign in to AWS without stored keys.
-# Applied by bootstrap.sh, not by the pipeline.
+# The bucket that holds OpenTofu state for this project, including its own.
+# Applied by bootstrap.sh, which the Deploy workflow runs first.
 
 terraform {
   required_version = ">= 1.10"
@@ -35,7 +34,5 @@ provider "aws" {
 data "aws_caller_identity" "current" {}
 
 locals {
-  account_id      = data.aws_caller_identity.current.account_id
-  state_bucket    = "${var.project}-tfstate-${local.account_id}"
-  site_bucket_arn = "arn:aws:s3:::${var.project}-site-${local.account_id}"
+  state_bucket = "${var.project}-tfstate-${data.aws_caller_identity.current.account_id}"
 }

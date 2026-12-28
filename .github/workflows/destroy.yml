@@ -24,9 +24,6 @@ jobs:
     if: github.ref == 'refs/heads/main' && inputs.confirm == 'destroy'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    permissions:
-      contents: read
-      id-token: write
     defaults:
       run:
         working-directory: infra/site
@@ -36,12 +33,14 @@ jobs:
         with:
           tofu_version: 1.13.13
           tofu_wrapper: false
-      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+      - id: aws
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
-          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/chess-game-deploy
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
       - run: >-
           tofu init -input=false -lockfile=readonly
-          -backend-config="bucket=chess-game-tfstate-${{ vars.AWS_ACCOUNT_ID }}"
+          -backend-config="bucket=chess-game-tfstate-${{ steps.aws.outputs.aws-account-id }}"
           -backend-config="region=$AWS_REGION"
       - run: tofu destroy -input=false -auto-approve -lock-timeout=5m -var "region=$AWS_REGION"

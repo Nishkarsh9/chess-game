@@ -34,23 +34,21 @@ flowchart LR
   player([Players]) -->|HTTPS| cdn[CloudFront]
   cdn -->|signed requests| site[(Private S3 bucket<br/>built app)]
   push([Push to main]) --> actions[GitHub Actions]
-  actions -->|OIDC, temporary credentials| role[IAM deploy role]
-  role -->|tofu apply| cdn
-  role -->|upload| site
-  role -->|read and lock| state[(S3 state bucket)]
+  actions -->|tofu apply| cdn
+  actions -->|upload| site
+  actions -->|read and lock| state[(S3 state bucket)]
 ```
 
 The game runs entirely in the browser, so static hosting is enough: there are no servers to pay for, patch or scale.
 
 | Stack | Contents | Managed by |
 | --- | --- | --- |
-| `infra/bootstrap` | OpenTofu state bucket, GitHub OIDC provider, two IAM roles | `bootstrap.sh`, once per AWS account |
+| `infra/bootstrap` | OpenTofu state bucket: versioned, encrypted, private | The pipeline, through `bootstrap.sh` |
 | `infra/site` | Site bucket, CloudFront distribution, security headers | The pipeline |
 
 **Security**
 
-- No AWS keys are stored in GitHub. Workflows exchange a short-lived GitHub token for temporary credentials.
-- The deploy role can be used only from `main`. Pull requests get a separate read-only role.
+- The pipeline signs in with an IAM access key held in GitHub encrypted secrets. Forks do not receive it, and the policy it needs is limited to this project's buckets and CloudFront. GitHub OIDC with short-lived credentials would be stronger, but needs permission to create an IAM identity provider.
 - The site bucket blocks all public access, and only this CloudFront distribution can read it.
 - HTTP redirects to HTTPS, and responses carry a content security policy and HSTS.
 - Actions are pinned to commit hashes, and providers to a lock file.
@@ -60,26 +58,20 @@ The game runs entirely in the browser, so static hosting is enough: there are no
 | Workflow | Runs on | What it does |
 | --- | --- | --- |
 | Pull request | Pull requests to `main` | Tests the app, validates the infrastructure, and shows the plan in the run summary |
-| Deploy | Every push to `main`, or manually | Tests, runs `tofu apply`, uploads the build, clears the CDN cache, then checks that the live site serves this commit and plays the browser tests on it |
+| Deploy | Every push to `main`, or manually | Tests, prepares the state bucket, runs `tofu apply`, uploads the build, clears the CDN cache, then checks that the live site serves this commit and plays the browser tests on it |
 | Destroy | Manually, after typing `destroy` | Runs `tofu destroy` on the site |
 
 To change the infrastructure, edit `infra/site`, open a pull request, review the plan and merge.
 
 ## Deploy to an AWS account
 
-Setup is needed once per account. It requires [OpenTofu](https://opentofu.org/docs/intro/install/) 1.10 or later, the [AWS CLI](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), and AWS credentials that can manage S3 and IAM.
+No local tools or AWS Console provisioning are needed.
 
-1. If you are using your own copy of this repository, set `github_subject_prefix` in `infra/bootstrap/variables.tf` to match it. The description there explains how to find the value.
-2. Create the state bucket and the pipeline's roles:
+1. Get an access key for an IAM user that has the permissions in [`infra/iam-policy.json`](infra/iam-policy.json). It covers only S3 buckets named `chess-game-*` and CloudFront.
+2. In the GitHub repository, go to Settings → Secrets and variables → Actions and add two repository secrets: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+3. Push to `main`, or run the Deploy workflow. The first run takes several minutes while CloudFront is created.
 
-   ```bash
-   ./infra/bootstrap/bootstrap.sh
-   ```
-
-3. In the GitHub repository, go to Settings → Secrets and variables → Actions → Variables and set `AWS_ACCOUNT_ID` to the account number the script prints. It is the only setting needed.
-4. Push to `main`, or run the Deploy workflow. The first run takes several minutes while CloudFront is created.
-
-Everything after that goes through the pipeline. To remove the site, run the Destroy workflow; to bring it back, run Deploy, which gives it a new CloudFront address. The bootstrap resources stay in place, and the state bucket is protected against deletion.
+To remove the site, run the Destroy workflow. To bring it back, run Deploy, which gives it a new CloudFront address. The state bucket stays in place and is protected against deletion.
 
 ## Repository structure
 
