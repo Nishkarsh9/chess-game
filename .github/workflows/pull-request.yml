@@ -1,0 +1,66 @@
+# Tests the change and shows what it would do to the AWS infrastructure.
+name: Pull request
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  AWS_REGION: ap-south-1
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  plan:
+    name: Infrastructure plan
+    needs: test
+    # Forks do not receive the AWS secrets, so their pull requests are only tested.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: infra/site
+        shell: bash # stops on errors inside pipes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.13
+          tofu_wrapper: false
+      - id: aws
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Init
+        env:
+          STATE_BUCKET: chess-game-tfstate-${{ steps.aws.outputs.aws-account-id }}
+        run: |
+          if aws s3api head-bucket --bucket "$STATE_BUCKET"; then
+            tofu init -input=false -lockfile=readonly \
+              -backend-config="bucket=$STATE_BUCKET" -backend-config="region=$AWS_REGION"
+          else
+            # Before the first deployment there is no state, so plan from nothing.
+            printf 'terraform {\n  backend "local" {}\n}\n' > backend_override.tf
+            tofu init -input=false -lockfile=readonly
+          fi
+      - name: Plan
+        # A plan changes nothing, so it need not block a running deployment.
+        run: |
+          tofu plan -input=false -lock=false -no-color -var "region=$AWS_REGION" | tee plan.txt
+          {
+            echo '### Infrastructure plan'
+            echo '```'
+            cat plan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

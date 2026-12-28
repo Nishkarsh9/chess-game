@@ -1,2 +1,11 @@
 node_modules
 dist
+test-results
+playwright-report
+
+# OpenTofu: state and plans can hold sensitive values. Lock files are committed.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*_override.tf
