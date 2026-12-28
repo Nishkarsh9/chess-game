@@ -19,7 +19,7 @@ if aws s3api head-bucket --bucket "$bucket" >/dev/null 2>&1; then
 else
   # The state bucket does not exist yet, so start with local state and then move it in.
   trap 'rm -f backend_override.tf' EXIT
-  echo 'terraform { backend "local" {} }' > backend_override.tf
+  printf 'terraform {\n  backend "local" {}\n}\n' > backend_override.tf
   tofu init -input=false -reconfigure -lockfile=readonly
   tofu apply -input=false -var "region=${region}" "$@"
   rm backend_override.tf

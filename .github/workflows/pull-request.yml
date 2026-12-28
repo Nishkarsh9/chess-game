@@ -51,7 +51,7 @@ jobs:
               -backend-config="bucket=$STATE_BUCKET" -backend-config="region=$AWS_REGION"
           else
             # Before the first deployment there is no state, so plan from nothing.
-            echo 'terraform { backend "local" {} }' > backend_override.tf
+            printf 'terraform {\n  backend "local" {}\n}\n' > backend_override.tf
             tofu init -input=false -lockfile=readonly
           fi
       - name: Plan
