@@ -1,4 +1,4 @@
-# The public site: a private S3 bucket served through CloudFront.
+# The public site: static files served by an S3 website.
 # Applied and destroyed by the GitHub Actions workflows.
 
 terraform {

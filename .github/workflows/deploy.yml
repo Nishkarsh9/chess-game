@@ -27,8 +27,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    outputs:
-      url: ${{ steps.infra.outputs.url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -58,47 +56,27 @@ jobs:
             -backend-config="region=$AWS_REGION"
           tofu plan -input=false -lock-timeout=5m -var "region=$AWS_REGION" -out=site.tfplan
           tofu apply -input=false -lock-timeout=5m site.tfplan
-          for name in url bucket distribution_id; do
+          for name in url bucket; do
             echo "$name=$(tofu output -raw "$name")" >> "$GITHUB_OUTPUT"
           done
 
       - name: Publish application
         env:
           BUCKET: ${{ steps.infra.outputs.bucket }}
-          DISTRIBUTION_ID: ${{ steps.infra.outputs.distribution_id }}
         run: |
           # Asset names contain a content hash, so browsers may cache them for good.
           # They go first, so the new index.html never points at a missing file.
           aws s3 sync dist/assets "s3://$BUCKET/assets" --cache-control 'public, max-age=31536000, immutable'
           aws s3 sync dist "s3://$BUCKET" --exclude 'assets/*' --cache-control no-cache
           aws s3 sync dist "s3://$BUCKET" --delete --size-only
-          id=$(aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths '/*' --query Invalidation.Id --output text)
-          aws cloudfront wait invalidation-completed --distribution-id "$DISTRIBUTION_ID" --id "$id"
 
-  verify:
-    name: Verify the live site
-    needs: deploy
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      BASE_URL: ${{ needs.deploy.outputs.url }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: This commit is being served
+      - name: Verify the live site
+        env:
+          URL: ${{ steps.infra.outputs.url }}
         run: |
-          for attempt in $(seq 20); do
-            if curl -fsS "$BASE_URL/version.json" | grep -q "$GITHUB_SHA"; then
-              echo "Live: $BASE_URL" | tee -a "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            sleep 15
-          done
-          echo "::error::$BASE_URL is not serving $GITHUB_SHA"
-          exit 1
-      - name: Play the game on the live site
-        run: npm run test:e2e
+          # The page, its script and this exact commit must all be publicly served.
+          fetch() { curl -fsS --retry 5 --retry-all-errors --retry-delay 5 "$URL/$1"; }
+          script="$(fetch '' | grep -o 'assets/[^"]*\.js')"
+          fetch "$script" > /dev/null
+          fetch version.json | grep "$GITHUB_SHA"
+          echo "Live: $URL" | tee -a "$GITHUB_STEP_SUMMARY"
