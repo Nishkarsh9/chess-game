@@ -1,12 +1,8 @@
 output "url" {
   description = "Public address of the game."
-  value       = "https://${aws_cloudfront_distribution.site.domain_name}"
+  value       = "http://${aws_s3_bucket_website_configuration.site.website_endpoint}"
 }
 
 output "bucket" {
   value = aws_s3_bucket.site.id
-}
-
-output "distribution_id" {
-  value = aws_cloudfront_distribution.site.id
 }

@@ -5,30 +5,34 @@ resource "aws_s3_bucket" "site" {
   force_destroy = true
 }
 
+resource "aws_s3_bucket_website_configuration" "site" {
+  bucket = aws_s3_bucket.site.id
+
+  index_document {
+    suffix = "index.html"
+  }
+}
+
+# The site is public by design, through the bucket policy below. ACLs stay blocked.
 resource "aws_s3_bucket_public_access_block" "site" {
   bucket = aws_s3_bucket.site.id
 
   block_public_acls       = true
-  block_public_policy     = true
   ignore_public_acls      = true
-  restrict_public_buckets = true
+  block_public_policy     = false
+  restrict_public_buckets = false
 }
 
+# Visitors can read files, but cannot list, change or delete them.
 data "aws_iam_policy_document" "site" {
   statement {
-    sid       = "AllowThisDistribution"
+    sid       = "PublicRead"
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.site.arn}/*"]
 
     principals {
-      type        = "Service"
-      identifiers = ["cloudfront.amazonaws.com"]
-    }
-
-    condition {
-      test     = "StringEquals"
-      variable = "AWS:SourceArn"
-      values   = [aws_cloudfront_distribution.site.arn]
+      type        = "*"
+      identifiers = ["*"]
     }
   }
 }

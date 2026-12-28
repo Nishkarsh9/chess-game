@@ -9,9 +9,3 @@ variable "project" {
   type        = string
   default     = "chess-game"
 }
-
-variable "price_class" {
-  description = "CloudFront edge locations to use. PriceClass_200 is the cheapest that includes India."
-  type        = string
-  default     = "PriceClass_200"
-}
