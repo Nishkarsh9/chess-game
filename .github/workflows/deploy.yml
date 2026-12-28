@@ -1,0 +1,102 @@
+# Every push to main: test, provision infrastructure, publish the app, verify it live.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Shared with the destroy workflow, so only one run changes AWS at a time.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  deploy:
+    name: Provision and publish
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      url: ${{ steps.infra.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site
+          path: dist
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.13
+          tofu_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/chess-game-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Provision infrastructure
+        id: infra
+        working-directory: infra/site
+        run: |
+          tofu init -input=false -lockfile=readonly \
+            -backend-config="bucket=chess-game-tfstate-${{ vars.AWS_ACCOUNT_ID }}" \
+            -backend-config="region=$AWS_REGION"
+          tofu plan -input=false -lock-timeout=5m -var "region=$AWS_REGION" -out=site.tfplan
+          tofu apply -input=false -lock-timeout=5m site.tfplan
+          for name in url bucket distribution_id; do
+            echo "$name=$(tofu output -raw "$name")" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Publish application
+        env:
+          BUCKET: ${{ steps.infra.outputs.bucket }}
+          DISTRIBUTION_ID: ${{ steps.infra.outputs.distribution_id }}
+        run: |
+          # Asset names contain a content hash, so browsers may cache them for good.
+          # They go first, so the new index.html never points at a missing file.
+          aws s3 sync dist/assets "s3://$BUCKET/assets" --cache-control 'public, max-age=31536000, immutable'
+          aws s3 sync dist "s3://$BUCKET" --exclude 'assets/*' --cache-control no-cache
+          aws s3 sync dist "s3://$BUCKET" --delete --size-only
+          id=$(aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths '/*' --query Invalidation.Id --output text)
+          aws cloudfront wait invalidation-completed --distribution-id "$DISTRIBUTION_ID" --id "$id"
+
+  verify:
+    name: Verify the live site
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      BASE_URL: ${{ needs.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: This commit is being served
+        run: |
+          for attempt in $(seq 20); do
+            if curl -fsS "$BASE_URL/version.json" | grep -q "$GITHUB_SHA"; then
+              echo "Live: $BASE_URL" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::$BASE_URL is not serving $GITHUB_SHA"
+          exit 1
+      - name: Play the game on the live site
+        run: npm run test:e2e
